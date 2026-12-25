@@ -75,6 +75,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$REVISION" bin/upstream/* --target "$GITHUB_SHA" \
+          gh release create "$REVISION" bin/upstream/* \
             --title "OpenWrt SNAPSHOT $REVISION · Raspberry Pi 4" \
-            --notes "bcm27xx/bcm2711 · ext4 factory and sysupgrade images, ImageBuilder and matching kernel modules"
+            --notes "Upstream: [openwrt/openwrt@${REVISION#*-}](https://github.com/openwrt/openwrt/commit/${REVISION#*-})"
