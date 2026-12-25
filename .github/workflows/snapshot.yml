@@ -77,4 +77,4 @@ jobs:
         run: |
           gh release create "$REVISION" bin/upstream/* --target "$GITHUB_SHA" \
             --title "OpenWrt SNAPSHOT $REVISION · Raspberry Pi 4" \
-            --notes "bcm27xx/bcm2711 · ext4 factory, ImageBuilder and matching kernel modules"
+            --notes "bcm27xx/bcm2711 · ext4 factory and sysupgrade images, ImageBuilder and matching kernel modules"
