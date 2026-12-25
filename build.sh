@@ -7,4 +7,4 @@ podman run --rm --network=host \
 	-v openwrt-rpi4-source:/work \
 	-v "$builder:/builder:ro" \
 	-v "$PWD/bin/upstream:/out" \
-	localhost/openwrt-rpi4 bash /builder/entrypoint.sh
+	"$@" localhost/openwrt-rpi4 bash /builder/entrypoint.sh

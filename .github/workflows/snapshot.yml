@@ -37,10 +37,29 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - name: Cache OpenWrt source downloads
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/openwrt/dl
+          key: bcm2711-dl-${{ env.REVISION }}
+          restore-keys: bcm2711-dl-
+      - name: Cache compiler outputs
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/openwrt/.ccache
+          key: bcm2711-ccache-${{ hashFiles('Containerfile') }}-${{ env.REVISION }}-${{ hashFiles('rpi-4.config') }}
+          restore-keys: |
+            bcm2711-ccache-${{ hashFiles('Containerfile') }}-${{ env.REVISION }}-
+            bcm2711-ccache-${{ hashFiles('Containerfile') }}-
       - name: Build OpenWrt, ImageBuilder and kernel modules
         run: |
           sudo rm -rf /usr/local/lib/android/sdk
-          sudo ./build.sh
+          work="$RUNNER_TEMP/openwrt"
+          mkdir -p "$work"
+          sudo chown -R 1000:1000 "$work"
+          printf '\nCONFIG_DEVEL=y\nCONFIG_CCACHE=y\n' >> rpi-4.config
+          sudo ./build.sh -v "$work:/work/openwrt" -e CCACHE_MAXSIZE=2G
+          sudo chown -R "$(id -u):$(id -g)" "$work/dl" "$work/.ccache"
           test "$(cat bin/upstream/version.buildinfo)" = "$REVISION"
       - name: Publish the matching snapshot
         env:
