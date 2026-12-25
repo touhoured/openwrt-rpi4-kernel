@@ -1,0 +1,51 @@
+name: Raspberry Pi 4 SNAPSHOT
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+concurrency: bcm2711-snapshot
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      revision: ${{ steps.snapshot.outputs.revision }}
+    steps:
+      - id: snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          revision=$(curl -fsSL https://downloads.openwrt.org/snapshots/targets/bcm27xx/bcm2711/version.buildinfo)
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name' > "$RUNNER_TEMP/releases"
+          if ! grep -Fxq "$revision" "$RUNNER_TEMP/releases"; then
+            echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: check
+    if: needs.check.outputs.revision != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      REVISION: ${{ needs.check.outputs.revision }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build OpenWrt, ImageBuilder and kernel modules
+        run: |
+          sudo rm -rf /usr/local/lib/android/sdk
+          sudo ./build.sh
+          test "$(cat bin/upstream/version.buildinfo)" = "$REVISION"
+      - name: Publish the matching snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$REVISION" bin/upstream/* --target "$GITHUB_SHA" \
+            --title "OpenWrt SNAPSHOT $REVISION · Raspberry Pi 4" \
+            --notes "bcm27xx/bcm2711 · ext4 factory, ImageBuilder and matching kernel modules"
