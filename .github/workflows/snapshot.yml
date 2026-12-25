@@ -4,6 +4,9 @@ on:
   schedule:
     - cron: '17 */6 * * *'
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [Containerfile, build.sh, compile.sh, entrypoint.sh, snapshot.sh, rpi-4.config]
 
 concurrency: bcm2711-snapshot
 
@@ -13,19 +16,23 @@ jobs:
     permissions:
       contents: read
     outputs:
-      revision: ${{ steps.snapshot.outputs.revision }}
+      tag: ${{ steps.snapshot.outputs.tag }}
       publish: ${{ steps.snapshot.outputs.publish }}
     steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - id: snapshot
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          revision=$(curl -fsSL https://downloads.openwrt.org/snapshots/targets/bcm27xx/bcm2711/version.buildinfo)
-          echo "revision=$revision" >> "$GITHUB_OUTPUT"
-          gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name' > "$RUNNER_TEMP/releases"
-          if ! grep -Fxq "$revision" "$RUNNER_TEMP/releases"; then
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-          fi
+        run: bash check.sh
+      - uses: actions/upload-artifact@v7
+        if: steps.snapshot.outputs.publish == 'true' || github.event_name == 'workflow_dispatch'
+        with:
+          name: snapshot
+          path: ${{ runner.temp }}/snapshot/
+          retention-days: 1
+          overwrite: true
 
   build:
     needs: check
@@ -34,24 +41,28 @@ jobs:
     permissions:
       contents: write
     env:
-      REVISION: ${{ needs.check.outputs.revision }}
+      TAG: ${{ needs.check.outputs.tag }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: snapshot
+          path: ${{ runner.temp }}/snapshot
       - name: Cache OpenWrt source downloads
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/openwrt/dl
-          key: bcm2711-dl-${{ env.REVISION }}
+          key: bcm2711-dl-${{ env.TAG }}
           restore-keys: bcm2711-dl-
       - name: Cache compiler outputs
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/openwrt/.ccache
-          key: bcm2711-ccache-${{ hashFiles('Containerfile') }}-${{ env.REVISION }}-${{ hashFiles('rpi-4.config') }}
+          key: bcm2711-ccache-${{ hashFiles('Containerfile') }}-${{ hashFiles('rpi-4.config') }}-${{ env.TAG }}
           restore-keys: |
-            bcm2711-ccache-${{ hashFiles('Containerfile') }}-${{ env.REVISION }}-
+            bcm2711-ccache-${{ hashFiles('Containerfile') }}-${{ hashFiles('rpi-4.config') }}-
             bcm2711-ccache-${{ hashFiles('Containerfile') }}-
       - name: Build OpenWrt, ImageBuilder and kernel modules
         run: |
@@ -59,15 +70,16 @@ jobs:
           work="$RUNNER_TEMP/openwrt"
           mkdir -p "$work"
           sudo chown -R 1000:1000 "$work"
-          printf '\nCONFIG_DEVEL=y\nCONFIG_CCACHE=y\n' >> rpi-4.config
-          sudo ./build.sh -v "$work:/work/openwrt" -e CCACHE_MAXSIZE=2G
+          sudo ./build.sh -v "$work:/work/openwrt" -v "$RUNNER_TEMP/snapshot:/snapshot:ro" -e CCACHE_MAXSIZE=2G
           sudo chown -R "$(id -u):$(id -g)" "$work/dl" "$work/.ccache"
-          test "$(cat bin/upstream/version.buildinfo)" = "$REVISION"
+          du -sh "$work/dl" "$work/.ccache" bin/upstream/kmods.tar
+          df -h "$work"
+          test "$(jq -r '.upstream.revision + "-" + .builder.config_hash[:8]' bin/upstream/build.json)" = "$TAG"
       - name: Upload the manual rebuild
         if: needs.check.outputs.publish != 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: bcm2711-${{ env.REVISION }}
+          name: bcm2711-${{ env.TAG }}
           path: bin/upstream/
           compression-level: 0
       - name: Publish the matching snapshot
@@ -75,6 +87,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$REVISION" bin/upstream/* \
-            --title "OpenWrt SNAPSHOT $REVISION · Raspberry Pi 4" \
-            --notes "Upstream: [openwrt/openwrt@${REVISION#*-}](https://github.com/openwrt/openwrt/commit/${REVISION#*-})"
+          kernel=$(jq -r .kernel.version bin/upstream/build.json)
+          commit=$(jq -r .upstream.commit bin/upstream/build.json)
+          gh release create "$TAG" bin/upstream/* --target "$GITHUB_SHA" \
+            --title "OpenWrt SNAPSHOT · Linux $kernel · Raspberry Pi 4" \
+            --notes "Upstream: [openwrt/openwrt@$commit](https://github.com/openwrt/openwrt/commit/$commit)"
