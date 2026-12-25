@@ -14,20 +14,22 @@ jobs:
       contents: read
     outputs:
       revision: ${{ steps.snapshot.outputs.revision }}
+      publish: ${{ steps.snapshot.outputs.publish }}
     steps:
       - id: snapshot
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           revision=$(curl -fsSL https://downloads.openwrt.org/snapshots/targets/bcm27xx/bcm2711/version.buildinfo)
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name' > "$RUNNER_TEMP/releases"
           if ! grep -Fxq "$revision" "$RUNNER_TEMP/releases"; then
-            echo "revision=$revision" >> "$GITHUB_OUTPUT"
+            echo "publish=true" >> "$GITHUB_OUTPUT"
           fi
 
   build:
     needs: check
-    if: needs.check.outputs.revision != ''
+    if: needs.check.outputs.publish == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -61,7 +63,15 @@ jobs:
           sudo ./build.sh -v "$work:/work/openwrt" -e CCACHE_MAXSIZE=2G
           sudo chown -R "$(id -u):$(id -g)" "$work/dl" "$work/.ccache"
           test "$(cat bin/upstream/version.buildinfo)" = "$REVISION"
+      - name: Upload the manual rebuild
+        if: needs.check.outputs.publish != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: bcm2711-${{ env.REVISION }}
+          path: bin/upstream/
+          compression-level: 0
       - name: Publish the matching snapshot
+        if: needs.check.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
